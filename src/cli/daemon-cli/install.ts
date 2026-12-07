@@ -168,12 +168,16 @@ export async function runDaemonInstall(opts: DaemonInstallOptions) {
     !opts.restoreServiceCli
   ) {
     try {
-      await stageGatewayBunLaunchAgent({ env: process.env, runtimePath: opts.runtimePath });
+      const staged = await stageGatewayBunLaunchAgent({
+        env: process.env,
+        runtimePath: opts.runtimePath,
+      });
       emitMessage({
         ok: true,
-        result: "installed",
-        message: "Gateway service files refreshed.",
-        service: buildDaemonServiceSnapshot(service, await service.isLoaded({ env: process.env })),
+        result: staged ? "installed" : "already-installed",
+        message: staged
+          ? "Gateway service files refreshed."
+          : "Keeping the Gateway’s custom launcher and its saved settings.",
       });
     } catch (error) {
       fail(`Gateway refresh failed: ${String(error)}`);

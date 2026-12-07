@@ -570,11 +570,14 @@ export async function stageLaunchAgentBunRuntime({
     throw new Error("No saved Gateway LaunchAgent was found.");
   }
   const plist = await decodeLaunchdPlistMetadata(saved.contents);
-  const files = resolveLaunchAgentEnvironmentReadOptions(env, label);
+  if (plist?.Label !== label || plist.Program !== undefined) {
+    return false;
+  }
+  const wrapper = resolveLaunchAgentEnvWrapperPath(env, label);
   const command = await resolveLaunchAgentProgramArguments(plist, plistPath, {
-    ...files,
+    expectedEnvironmentWrapperPath: wrapper,
+    expectedEnvironmentFilePath: resolveLaunchAgentEnvFilePath(env, label),
     requireEffective: true,
-    forRewrite: true,
   });
   const argv = command.programArguments;
   const gateway = argv.indexOf("gateway");
@@ -582,7 +585,8 @@ export async function stageLaunchAgentBunRuntime({
   const { resolveOpenClawPackageRoot } = await import("../infra/openclaw-root.js");
   const { buildGatewayInstallEntrypointCandidates, resolveGatewayInstallEntrypoint } =
     await import("./gateway-entrypoint.js");
-  const oldRoot = oldEntry && (await resolveOpenClawPackageRoot({ argv1: oldEntry }));
+  // The service installer saves pnpm's stable package link, not its versioned store path.
+  const oldRoot = oldEntry && (await resolveOpenClawPackageRoot({ cwd: path.dirname(oldEntry) }));
   const packaged =
     oldRoot &&
     [
@@ -598,27 +602,19 @@ export async function stageLaunchAgentBunRuntime({
     .filter((arg) => !isBunRuntime(runtime) || arg !== "--no-install");
   const raw = readLaunchAgentCommandFields(plist).args;
   const prefix = raw.slice(0, raw.length - argv.length);
-  const wrapper = files.expectedEnvironmentWrapperPath;
-  const wrapped = prefix[0] === LAUNCH_AGENT_ENV_WRAPPER_SHELL ? prefix.slice(1) : prefix;
-  const generated =
-    isDeepStrictEqual(wrapped, [wrapper, files.expectedEnvironmentFilePath]) &&
-    isGeneratedLaunchAgentEnvironmentWrapper(
-      publication.originals.get(wrapper)?.snapshot?.contents.toString("utf8") ?? "",
-    );
   if (
     !packaged ||
     !path.isAbsolute(runtime) ||
     !(isNodeRuntime(runtime) || isBunRuntime(runtime)) ||
     !isDeepStrictEqual(flags, heap) ||
-    (prefix.length && !generated) ||
-    plist?.Label !== label ||
-    plist.Program !== undefined ||
+    (prefix.length &&
+      !isGeneratedLaunchAgentEnvironmentWrapper(
+        publication.originals.get(wrapper)?.snapshot?.contents.toString("utf8") ?? "",
+      )) ||
     command.environment?.OPENCLAW_WRAPPER ||
     !isGatewayServiceEnv(command.environment ?? {})
   ) {
-    throw new Error(
-      "The Gateway uses a custom launcher. Its saved service files were left unchanged.",
-    );
+    return false;
   }
   const { mergeGatewayServiceEnv } = await import("./service-env-merge.js");
   const effectiveEnv = mergeGatewayServiceEnv(env, command);
@@ -677,6 +673,7 @@ export async function stageLaunchAgentBunRuntime({
         { ...command, programArguments },
       ),
   );
+  return true;
 }
 
 async function repairMissingLaunchAgentPaths(

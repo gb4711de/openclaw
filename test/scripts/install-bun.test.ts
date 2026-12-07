@@ -73,7 +73,7 @@ case "$1" in
               linux) echo '{"originalRuntimePinBinding":true}' ;;
               yes) echo '{"launchAgentBunRuntimeRefresh":true}' ;;
             esac ;;
-          'gateway install --runtime '*--stage-only) [[ "\${STAGE_SUPPORTED:-yes}" != linux ]] || exit 1 ;;
+          'gateway install --runtime '*--stage-only*) echo "{\\"ok\\":true,\\"result\\":\\"\${STAGE_RESULT:-installed}\\"}" ;;
           'gateway status --deep --require-rpc') [[ "\${UNHEALTHY_GATEWAY:-0}" == 0 ]] || exit 1 ;;
         esac
         printf '%s' "\${TMPDIR-unset}" > "$FIXTURE_ROOT/service-tmpdir" ;;
@@ -372,46 +372,48 @@ describe("install.sh Bun runtime", () => {
   );
 
   it.each([
-    ["running", "yes"],
-    ["stopped", "yes"],
-    ["stopped", "no"],
-    ["running", "linux"],
-    ["stopped", "linux"],
-    ["missing", "yes"],
+    ["running", "running", "yes", "installed", "restart --preserve-definition"],
+    ["running", "unloaded", "yes", "installed", "start"],
+    ["running", "running", "yes", "already-installed", ""],
+    ["running", "unloaded", "linux", "", "start"],
+    ["stopped", "stopped", "yes", "installed", ""],
+    ["stopped", "unloaded", "no", "", ""],
+    ["stopped", "stopped", "linux", "", ""],
+    ["missing", "unloaded", "yes", "installed", ""],
   ])(
-    "refreshes the Gateway observed %s before replacement with file-only support %s",
-    (status, supported) => {
+    "refreshes the Gateway observed %s, then %s, with %s support (%s)",
+    (before, after, support, result, resume) => {
       const f = fixture();
-      if (status !== "missing") {
+      if (before !== "missing") {
         executable(
           join(f.root, "bin/openclaw"),
-          `#!/bin/sh\nprintf '%s\\n' '{"service":{"loaded":${status === "running"},"runtime":{"status":"${status}"}}}'\n`,
+          `#!/bin/sh\necho '{"service":{"loaded":${before === "running"},"runtime":{"status":"${before}"}}}'\n`,
         );
       }
-      const result = f.run(["--runtime", "bun", "--no-onboard"], {
+      const run = f.run(["--runtime", "bun", "--no-onboard"], {
         OSTYPE: "darwin",
         OPENCLAW_SQLITE_LIBRARY: join(f.root, "bun.zip"),
         SERVICE_COMMAND: '{"programArguments":["node"]}',
-        SERVICE_STATUS: "stopped",
-        STAGE_SUPPORTED: supported,
+        SERVICE_STATUS: after === "unloaded" ? "stopped" : after,
+        SERVICE_LOADED: String(after !== "unloaded"),
+        STAGE_SUPPORTED: support,
+        STAGE_RESULT: result,
       });
-      expect(result.status, output(result)).toBe(0);
-      const effects = readFileSync(join(f.root, "effects"), "utf8").split("\n");
-      const calls = effects.filter(
-        (line) => line.startsWith("cli:gateway ") && !line.endsWith(" --update-executor check"),
-      );
-      const target = join(f.home, ".openclaw/tools", `bun-${tag}`, "bun");
-      const expected =
-        supported === "yes"
-          ? [`cli:gateway install --runtime bun --runtime-path ${target} --force --stage-only`]
-          : [];
-      if (status === "running") {
-        expected.push(
-          supported === "yes" ? "cli:gateway restart" : "cli:gateway start",
-          "cli:gateway status --deep --require-rpc",
+      expect(run.status, output(run)).toBe(0);
+      const calls = readFileSync(join(f.root, "effects"), "utf8")
+        .split("\n")
+        .filter(
+          (line) => line.startsWith("cli:gateway ") && !line.endsWith(" --update-executor check"),
         );
-      }
-      expect(calls).toEqual(expected);
+      expect(calls).toEqual([
+        ...(support === "yes"
+          ? [
+              `cli:gateway install --runtime bun --runtime-path ${join(f.home, ".openclaw/tools", `bun-${tag}`, "bun")} --force --stage-only --json`,
+            ]
+          : []),
+        ...(resume ? [`cli:gateway ${resume}`] : []),
+        ...(before === "running" ? ["cli:gateway status --deep --require-rpc"] : []),
+      ]);
     },
   );
 

@@ -270,7 +270,10 @@ describe.skipIf(process.platform === "win32")("LaunchAgent file restoration", ()
   it("preserves the saved Gateway definition and refuses a customized launcher", async () => {
     mockPlutil();
     const { env, label, args, plistPath, wrapper, envFile } = fixture("bun-repin", {});
-    const old = fileURLToPath(new URL("../../openclaw.mjs", import.meta.url));
+    const root = fileURLToPath(new URL("../../", import.meta.url));
+    const stable = path.join(env.HOME, "openclaw");
+    await fs.symlink(root, stable, "dir");
+    const old = path.join(stable, "openclaw.mjs");
     const tail = ["gateway", "--port", "28789", "--bind", "loopback"];
     const heap = "--max-old-space-size=4096";
     await stageLaunchAgent({
@@ -291,7 +294,7 @@ describe.skipIf(process.platform === "win32")("LaunchAgent file restoration", ()
       ),
     );
     const before = await fs.readFile(envFile);
-    const entry = path.join(path.dirname(old), "dist", "index.js");
+    const entry = path.join(root, "dist", "index.js");
     vi.spyOn(gatewayEntrypoint, "resolveGatewayInstallEntrypoint").mockResolvedValue(entry);
     vi.spyOn(runtimePaths, "resolvePinnedDaemonRuntimePath").mockResolvedValue("/opt/bun");
     await seedCompletedRuntimePinMigration(env);
@@ -311,7 +314,7 @@ describe.skipIf(process.platform === "win32")("LaunchAgent file restoration", ()
     expect(job?.StartInterval).toBe(600);
     expect(job?.RunAtLoad).toBeUndefined();
     await fs.appendFile(wrapper, "# local setup\n");
-    await expect(refresh()).rejects.toThrow("custom launcher");
+    expect(await refresh()).toBe(false);
     expect(await fs.readFile(plistPath)).toEqual(saved);
     expect(native.launchctl).not.toHaveBeenCalled();
   });
