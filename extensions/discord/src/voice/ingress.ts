@@ -160,6 +160,7 @@ export async function runDiscordVoiceAgentTurn(params: {
         messageChannel: "discord",
         messageProvider: DISCORD_VOICE_MESSAGE_PROVIDER,
         accountId: params.accountId,
+        readSourceChannelId: params.entry.channelId,
         extraSystemPrompt: context.extraSystemPrompt,
         runContext: {
           ...params.entry.agentSessionContext,

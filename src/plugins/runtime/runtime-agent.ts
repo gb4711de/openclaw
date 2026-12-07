@@ -296,11 +296,15 @@ export function createRuntimeAgent(
       loadAgentCommandRuntime,
       ({ command, identity, readIngressSenderAdmission }) =>
         async (
-          opts: Parameters<PluginRuntime["agent"]["runCommandFromIngress"]>[0],
+          {
+            readSourceChannelId,
+            ...opts
+          }: Parameters<PluginRuntime["agent"]["runCommandFromIngress"]>[0],
           runtime: Parameters<PluginRuntime["agent"]["runCommandFromIngress"]>[1],
         ) => {
           const channelTurn = opts.messageChannel !== undefined;
-          const pluginId = getPluginRuntimeGatewayRequestScope()?.pluginId;
+          const { pluginId, pluginOrigin, pluginTrustedOfficialInstall } =
+            getPluginRuntimeGatewayRequestScope() ?? {};
           if (channelTurn && opts.senderIsOwner === true) {
             warnPluginSdkDeprecation({
               family: "ingress-owner-claim",
@@ -314,21 +318,17 @@ export function createRuntimeAgent(
           return await runWithGatewayDetachedWorkContinuation(
             async () => {
               const cfg = channelTurn ? config.current({ clone: true }) : undefined;
-              const result = await command.agentCommandFromGatewayIngress(
-                {
-                  ...identity.sanitizePublicAgentCommandIngressOpts(opts),
-                  senderIsOwner: cfg
-                    ? readIngressSenderAdmission(cfg, {
-                        ...opts,
-                        senderId: opts.runContext?.senderId,
-                      }).grant.owner
-                    : opts.senderIsOwner === true,
-                  // The plugin-scoped wrapper admitted these bindings for the caller's own tools.
-                  toolBindings: opts.toolBindings,
-                },
-                runtime,
-                undefined,
-              );
+              const commandOpts = {
+                ...identity.sanitizePublicAgentCommandIngressOpts(opts),
+                senderIsOwner: cfg
+                  ? readIngressSenderAdmission(cfg, {
+                      ...opts,
+                      senderId: opts.runContext?.senderId,
+                    }).grant.owner
+                  : opts.senderIsOwner === true,
+                // The plugin-scoped wrapper admitted these bindings for the caller's own tools.
+                toolBindings: opts.toolBindings,
+              };
               if (
                 cfg &&
                 pluginId === "discord" &&
@@ -336,10 +336,17 @@ export function createRuntimeAgent(
                 opts.messageProvider === "discord-voice" &&
                 opts.deliver === false
               ) {
-                const { resolveDiscordVoiceReply } = await import("./discord-voice-reply.js");
-                return resolveDiscordVoiceReply(result, cfg, opts.accountId);
+                const { runDiscordVoiceCommand } = await import("./discord-voice-reply.js");
+                return await runDiscordVoiceCommand(
+                  commandOpts,
+                  runtime,
+                  cfg,
+                  pluginOrigin === "bundled" || pluginTrustedOfficialInstall === true
+                    ? readSourceChannelId
+                    : undefined,
+                );
               }
-              return result;
+              return await command.agentCommandFromGatewayIngress(commandOpts, runtime, undefined);
             },
             `plugin:${pluginId ?? "unknown"}:run-command-from-ingress`,
             opts.abortSignal,

@@ -61,7 +61,16 @@ export type DashboardMessageReadAdmission = Readonly<{
   assertCurrent: () => void;
 }>;
 
+/** The admitted room identifies the source of provider reads independently of the reply route. */
+type ChannelReadSource = Readonly<{
+  provider: NonNullable<InternalChannelThreadingToolContext["currentChannelProvider"]>;
+  accountId: string;
+  channelId: string;
+  senderId: string;
+}>;
+
 export type MessageActionAuthorization = {
+  channelReadSource?: ChannelReadSource;
   requesterAccountId?: string;
   requesterSenderId?: string;
   toolContext?: InternalChannelThreadingToolContext;
@@ -116,6 +125,7 @@ export function selectMessageActionRequesterIdentity(
 }
 
 type MessageActionTurnCapability = AgentRuntimeMessageActionContext & {
+  channelReadSource?: ChannelReadSource;
   agentId: string;
   runId: string;
   sessionKey: string;
@@ -206,6 +216,7 @@ function sweepExpiredMessageActionTurnCapabilities(nowMs: number): void {
  * Unattested Gateway agent requests never receive this token.
  */
 export function mintMessageActionTurnCapability(params: {
+  channelReadSource?: ChannelReadSource;
   agentId: string;
   runId: string;
   sessionKey: string;
@@ -241,6 +252,7 @@ export function mintMessageActionTurnCapability(params: {
   pruneMapToMaxSize(capabilitiesByToken, MAX_ACTIVE_CAPABILITIES - 1);
   const token = randomBytes(32).toString("base64url");
   const capability: MessageActionTurnCapability = {
+    channelReadSource: params.channelReadSource,
     agentId,
     runId,
     sessionKey,
@@ -437,6 +449,7 @@ export function resolveMessageActionTurnAuthorization(
   return capability
     ? {
         ...copyMessageActionTurnContext(capability),
+        channelReadSource: capability.channelReadSource,
         scheduled: capability.scheduled,
         deliveryAttempt: capability.deliveryAttempt,
         assertDashboardReadCurrent: capability.assertDashboardReadCurrent,

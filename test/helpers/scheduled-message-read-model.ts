@@ -15,7 +15,7 @@ export function createScheduledMessageReadModel(params: {
   modelId: string;
   apiKey: string;
   actionParams: Record<string, unknown>;
-  assertToolResult: (text: string) => void;
+  assertToolResult?: (text: string) => void;
   assertToolSchema?: (schema: unknown) => void;
 }) {
   const observation: ModelObservation = { requests: 0, messageToolAdvertised: false };
@@ -93,7 +93,7 @@ export function createScheduledMessageReadModel(params: {
       if (typeof output?.output !== "string") {
         throw new Error("Expected the scheduled message function_call_output");
       }
-      params.assertToolResult(output.output);
+      params.assertToolResult?.(output.output);
       observation.toolOutput = output.output;
       writeOpenAiResponsesText(response, {
         text: output.output,

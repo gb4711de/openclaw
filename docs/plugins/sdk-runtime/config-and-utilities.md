@@ -366,6 +366,10 @@ their authenticated sender as owner. Other turns remain guests.
 `contracts.tools`. The public `agentCommandFromIngress` SDK helper never accepts
 a caller-supplied owner claim.
 
+Discord voice supplies the room that admitted the speaker in
+`options.readSourceChannelId`. The host uses it for delegated Discord reads.
+The consult session keeps its own delivery route for background tasks.
+
 `consultRealtimeVoiceAgent` from `openclaw/plugin-sdk/realtime-voice` accepts
 `runner: "agent-turn"` to run the consult as a turn of the consult session through
 `runCommandFromIngress`. The agent's runtime selection (including Claude CLI),

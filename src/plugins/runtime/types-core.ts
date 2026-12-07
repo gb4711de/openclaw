@@ -162,7 +162,10 @@ export type PluginRuntimeCore = {
      */
     runCommandFromIngress: (
       opts: import("../../agents/command/types.js").AgentCommandIngressOpts &
-        Pick<import("../../agents/command/types.js").AgentCommandOpts, "toolBindings">,
+        Pick<import("../../agents/command/types.js").AgentCommandOpts, "toolBindings"> & {
+          /** Physical room admitted by Discord voice for channel reads. */
+          readSourceChannelId?: string;
+        },
       runtime: import("../../runtime.js").RuntimeEnv,
     ) => ReturnType<typeof import("../../agents/agent-command.js").agentCommandFromIngress>;
     runEmbeddedAgent: (

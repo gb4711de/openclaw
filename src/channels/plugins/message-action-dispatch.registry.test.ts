@@ -246,6 +246,29 @@ describe("official plugin read-only authority", () => {
     expect(await fixture.dispatch({ conversationReadOrigin: "direct-operator" })).toBe(receipt);
   });
 
+  it("uses the admitted read source only on its account and for declared reads", async () => {
+    const fixture = registerOfficial();
+    const source = {
+      provider: fixture.plugin.id,
+      accountId: "work",
+      channelId: "room",
+      senderId: "speaker",
+    };
+    const request = {
+      ...noCurrentContext,
+      accountId: source.accountId,
+      messageActionAuthorization: { channelReadSource: source },
+    };
+    await fixture.deny({ ...request, accountId: "other" }, "current provider and account context");
+    await fixture.deny({ ...request, action: "pin", params: { channelId: source.channelId } });
+    await expectDelivery(fixture.dispatch(request));
+    expect(fixture.handleAction.mock.calls[0]?.[0]).toMatchObject({
+      requesterAccountId: "work",
+      requesterSenderId: "speaker",
+      toolContext: { currentChannelId: "room", currentChannelProvider: fixture.plugin.id },
+    });
+  });
+
   it.each([
     { requesterAccountId: "other-account" },
     { requesterAccountId: undefined },

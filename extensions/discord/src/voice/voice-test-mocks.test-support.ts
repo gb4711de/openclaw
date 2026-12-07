@@ -141,8 +141,7 @@ const mocks = await vi.hoisted(async () => {
     resolveAgentRouteMock: vi.fn(() => ({ agentId: "agent-1", sessionKey: "discord:g1:c1" })),
     agentCommandMock: vi.fn(
       async (
-        _opts?: unknown,
-        _runtime?: unknown,
+        ..._args: Parameters<PluginRuntime["agent"]["runCommandFromIngress"]>
       ): Promise<{ payloads?: Array<{ text?: string }> }> => ({ payloads: [] }),
     ),
     resolveRealtimeVoiceAgentContextInstructionsMock:

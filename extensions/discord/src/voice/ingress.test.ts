@@ -164,8 +164,9 @@ describe("Discord voice ingress execution correlation", () => {
     },
   );
 
-  it("admits sequential batch voice turns without inventing a public run id", async () => {
-    const { run } = fixture();
+  it("keeps each batch read in the speaking room and completion delivery on the routed session", async () => {
+    const { entry, run } = fixture();
+    entry.route.sessionKey = "agent:main:discord:channel:supervisor";
     await run({ message: "first turn" });
     await run({ message: "second turn" });
 
@@ -173,12 +174,15 @@ describe("Discord voice ingress execution correlation", () => {
     expect(inputs).toMatchObject(
       ["first turn", "second turn"].map((message) => ({
         message,
-        sessionKey: "agent:main:discord:channel:channel-1",
+        sessionKey: "agent:main:discord:channel:supervisor",
+        readSourceChannelId: "channel-1",
         accountId: "work",
       })),
     );
     for (const input of inputs) {
       expect(input).not.toHaveProperty("runId");
+      // Child sessions use the native chat ID as an explicit completion destination.
+      expect(input.runContext).not.toHaveProperty("chatId");
     }
   });
 

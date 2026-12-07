@@ -330,12 +330,26 @@ function prepareMessageActionReadContext(
         : "delegated"
       : normalizeConversationReadInvocationOrigin(ctx.conversationReadOrigin)
   ) as ServerOwnedConversationReadOrigin;
-  const { messageActionAuthorization: _authorization, ...pluginContext } = ctx;
+  const { messageActionAuthorization, ...pluginContext } = ctx;
+  const readSource = messageActionAuthorization?.channelReadSource;
   const actionContext: ChannelMessageActionContext = {
     ...pluginContext,
     action,
     conversationReadOrigin: origin,
   };
+  if (
+    readSource?.provider === ctx.channel &&
+    enforcement.kind === "provider-owned" &&
+    enforcement.fenced &&
+    hasMatchingCurrentAccountContext({ ...actionContext, requesterAccountId: readSource.accountId })
+  ) {
+    actionContext.requesterAccountId = readSource.accountId;
+    actionContext.requesterSenderId = readSource.senderId;
+    actionContext.toolContext = {
+      currentChannelId: readSource.channelId,
+      currentChannelProvider: readSource.provider,
+    };
+  }
   const assertCallerCurrent = ctx.assertDirectAdapterHandoff;
   // A dashboard grant cannot replace native provider/account context or a job grant.
   const assertDashboardReadCurrent =
