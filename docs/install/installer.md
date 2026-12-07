@@ -206,7 +206,9 @@ Custom package specs still require a bundled pin. Re-running with a newer releas
 existing Gateway service without resetting configuration. On macOS, it updates the saved launch
 command, keeping the port and launchd settings. It resumes and checks a Gateway that was running
 before package replacement. A stopped Gateway stays stopped. Custom launchers are left in place.
-On macOS and Linux, refreshing a stopped service requires a CLI that supports file-only refresh.
+With an older CLI that cannot refresh a LaunchAgent offline, the installer keeps its saved runtime.
+It starts and checks that service only if it was running before replacement. On Linux, refreshing a
+stopped service also requires a CLI that supports file-only refresh.
 These service re-pins leave state and configuration untouched; run Doctor
 separately when you need repairs or migrations.
 If a shell profile cannot be safely updated, installation continues and prints

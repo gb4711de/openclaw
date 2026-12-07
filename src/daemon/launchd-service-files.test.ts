@@ -272,10 +272,15 @@ describe.skipIf(process.platform === "win32")("LaunchAgent file restoration", ()
     const { env, label, args, plistPath, wrapper, envFile } = fixture("bun-repin", {});
     const old = fileURLToPath(new URL("../../openclaw.mjs", import.meta.url));
     const tail = ["gateway", "--port", "28789", "--bind", "loopback"];
+    const heap = "--max-old-space-size=4096";
     await stageLaunchAgent({
       ...args,
-      programArguments: ["/usr/bin/node", old, ...tail],
-      environment: { ...env, OPENCLAW_SERVICE_MARKER: "openclaw" },
+      programArguments: ["/usr/bin/node", heap, old, ...tail],
+      environment: {
+        ...env,
+        OPENCLAW_SERVICE_MARKER: "openclaw",
+        NODE_OPTIONS: "--max-old-space-size=3072",
+      },
     });
     const source = await fs.readFile(plistPath, "utf8");
     await fs.writeFile(
@@ -295,6 +300,7 @@ describe.skipIf(process.platform === "win32")("LaunchAgent file restoration", ()
     expect((await readLaunchAgentProgramArguments(env))?.programArguments).toEqual([
       "/opt/bun",
       "--no-install",
+      heap,
       entry,
       ...tail,
     ]);

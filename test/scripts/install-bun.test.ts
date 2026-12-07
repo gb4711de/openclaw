@@ -29,7 +29,7 @@ function executable(path: string, source: string) {
   chmodSync(path, 0o755);
 }
 
-function fixture(homeName = "home") {
+function fixture(homeName = "home", interactive = false) {
   const root = tempDirs.make("install-bun-");
   const bin = join(root, "bin");
   const home = join(root, homeName);
@@ -63,8 +63,19 @@ case "$1" in
     printf 'cli:%s\\n' "$*" >> "$FIXTURE_ROOT/effects"
     case "$1" in
       --version) echo "OpenClaw \${CLI_VERSION:-${version}}" ;;
-      daemon) printf '{"service":{"command":%s,"loaded":%s,"runtime":{"state":"%s","subState":"%s"}},"gateway":{"port":28789,"portSource":"service args"}}\\n' "\${SERVICE_COMMAND:-null}" "\${SERVICE_LOADED:-false}" "\${SERVICE_STATE:-active}" "\${SERVICE_SUBSTATE:-running}" ;;
-      gateway) [[ "$*" != "gateway install --stage-only --update-executor check" || "\${STAGE_SUPPORTED:-yes}" == yes ]] || exit 1
+      daemon) printf '{"service":{"command":%s,"loaded":%s,"runtime":{"status":"%s","state":"%s","subState":"%s"}},"gateway":{"port":28789,"portSource":"service args"}}\\n' "\${SERVICE_COMMAND:-null}" "\${SERVICE_LOADED:-false}" "\${SERVICE_STATUS:-unknown}" "\${SERVICE_STATE:-active}" "\${SERVICE_SUBSTATE:-running}" ;;
+      onboard) mkdir -p "$HOME/.openclaw"; echo '{}' > "$HOME/.openclaw/openclaw.json" ;;
+      gateway)
+        case "$*" in
+          'gateway install --stage-only --update-executor check')
+            case "\${STAGE_SUPPORTED:-yes}" in
+              no) exit 1 ;;
+              linux) echo '{"originalRuntimePinBinding":true}' ;;
+              yes) echo '{"launchAgentBunRuntimeRefresh":true}' ;;
+            esac ;;
+          'gateway install --runtime '*--stage-only) [[ "\${STAGE_SUPPORTED:-yes}" != linux ]] || exit 1 ;;
+          'gateway status --deep --require-rpc') [[ "\${UNHEALTHY_GATEWAY:-0}" == 0 ]] || exit 1 ;;
+        esac
         printf '%s' "\${TMPDIR-unset}" > "$FIXTURE_ROOT/service-tmpdir" ;;
     esac
     ;;
@@ -137,11 +148,13 @@ exec "$REAL_NODE" -e 'const fs = require("node:fs"); const { createHash } = requ
     '#!/bin/sh\necho forbidden-node >> "$FIXTURE_ROOT/effects"\nexit 99\n',
   );
   const script = join(root, "install.sh");
-  // Use the real entry point; replace only its existing deadline wrapper so these
-  // deterministic external-command fixtures never create watchdog sleeps.
+  // External commands are deterministic. Run the actual installer without watchdog sleeps.
+  const tty = interactive
+    ? "is_promptable() { return 0; }; controlling_tty_path() { echo /dev/null; }"
+    : "";
   writeFileSync(
     script,
-    `${installer}\nbounded_probe_output() { shift; "$@"; }\nparse_args "$@"\nmain\n`,
+    `${installer}\nbounded_probe_output() { shift; "$@"; }\n${tty}\nparse_args "$@"\nmain\n`,
   );
   function run(args: string[], env: NodeJS.ProcessEnv = {}) {
     return spawnSync("/bin/bash", [script, ...args], {
@@ -362,32 +375,58 @@ describe("install.sh Bun runtime", () => {
     ["running", "yes"],
     ["stopped", "yes"],
     ["stopped", "no"],
+    ["running", "linux"],
+    ["stopped", "linux"],
+    ["missing", "yes"],
   ])(
     "refreshes the Gateway observed %s before replacement with file-only support %s",
     (status, supported) => {
       const f = fixture();
-      executable(
-        join(f.root, "bin/openclaw"),
-        `#!/bin/sh\nprintf '%s\\n' '{"service":{"loaded":${status === "running"},"runtime":{"status":"${status}"}}}'\n`,
-      );
+      if (status !== "missing") {
+        executable(
+          join(f.root, "bin/openclaw"),
+          `#!/bin/sh\nprintf '%s\\n' '{"service":{"loaded":${status === "running"},"runtime":{"status":"${status}"}}}'\n`,
+        );
+      }
       const result = f.run(["--runtime", "bun", "--no-onboard"], {
         OSTYPE: "darwin",
         OPENCLAW_SQLITE_LIBRARY: join(f.root, "bun.zip"),
         SERVICE_COMMAND: '{"programArguments":["node"]}',
+        SERVICE_STATUS: "stopped",
         STAGE_SUPPORTED: supported,
       });
       expect(result.status, output(result)).toBe(0);
-      const effects = readFileSync(join(f.root, "effects"), "utf8");
-      expect(/cli:gateway install --runtime bun .* --force --stage-only/.test(effects)).toBe(
-        supported === "yes",
+      const effects = readFileSync(join(f.root, "effects"), "utf8").split("\n");
+      const calls = effects.filter(
+        (line) => line.startsWith("cli:gateway ") && !line.endsWith(" --update-executor check"),
       );
-      expect(effects).not.toMatch(/cli:gateway install --runtime bun [^\n]*--force\n/);
-      expect(effects.includes("cli:gateway restart")).toBe(status === "running");
-      expect(effects.includes("cli:gateway status --deep --require-rpc")).toBe(
-        status === "running",
-      );
+      const target = join(f.home, ".openclaw/tools", `bun-${tag}`, "bun");
+      const expected =
+        supported === "yes"
+          ? [`cli:gateway install --runtime bun --runtime-path ${target} --force --stage-only`]
+          : [];
+      if (status === "running") {
+        expected.push(
+          supported === "yes" ? "cli:gateway restart" : "cli:gateway start",
+          "cli:gateway status --deep --require-rpc",
+        );
+      }
+      expect(calls).toEqual(expected);
     },
   );
+
+  it("fails verification when the newly onboarded Gateway is unhealthy", () => {
+    const f = fixture("home", true);
+    const result = f.run(["--runtime", "bun", "--verify"], {
+      OSTYPE: "darwin",
+      OPENCLAW_SQLITE_LIBRARY: join(f.root, "bun.zip"),
+      UNHEALTHY_GATEWAY: "1",
+    });
+    expect(result.status, output(result)).toBe(1);
+    expect(readFileSync(join(f.root, "effects"), "utf8")).toContain(
+      "cli:gateway status --deep --require-rpc",
+    );
+  });
 
   it.each(["./local.tgz", "local.tgz", "local.tar.gz"])(
     "accepts an explicit fork for custom package %s",

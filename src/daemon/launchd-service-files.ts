@@ -590,11 +590,12 @@ export async function stageLaunchAgentBunRuntime({
       ...buildGatewayInstallEntrypointCandidates(oldRoot),
     ].includes(oldEntry);
   const { resolveRuntimeArgs } = await import("../infra/runtime-worker-url.js");
-  const { resolveGatewayHeapExecArgv } = await import("./gateway-heap.js");
+  const { readServiceHeapExecArgv } = await import("./gateway-heap.js");
   const runtime = argv[0] ?? "";
-  const flags = isNodeRuntime(runtime)
-    ? resolveGatewayHeapExecArgv({ environment: command.environment, programArguments: [] })
-    : resolveRuntimeArgs(runtime);
+  const heap = readServiceHeapExecArgv(argv);
+  const flags = argv
+    .slice(1, gateway - 1)
+    .filter((arg) => !isBunRuntime(runtime) || arg !== "--no-install");
   const raw = readLaunchAgentCommandFields(plist).args;
   const prefix = raw.slice(0, raw.length - argv.length);
   const wrapper = files.expectedEnvironmentWrapperPath;
@@ -608,7 +609,7 @@ export async function stageLaunchAgentBunRuntime({
     !packaged ||
     !path.isAbsolute(runtime) ||
     !(isNodeRuntime(runtime) || isBunRuntime(runtime)) ||
-    (gateway > 2 && !isDeepStrictEqual(argv.slice(1, gateway - 1), flags)) ||
+    !isDeepStrictEqual(flags, heap) ||
     (prefix.length && !generated) ||
     plist?.Label !== label ||
     plist.Program !== undefined ||
@@ -641,7 +642,13 @@ export async function stageLaunchAgentBunRuntime({
   if (!bun) {
     throw new Error("A pinned Bun executable is required.");
   }
-  const programArguments = [bun, ...resolveRuntimeArgs(bun), entry, ...argv.slice(gateway)];
+  const programArguments = [
+    bun,
+    ...resolveRuntimeArgs(bun),
+    ...heap,
+    entry,
+    ...argv.slice(gateway),
+  ];
   const { readDaemonRuntimePinForInstall, commitDaemonRuntimePin } =
     await import("./runtime-pin-state.js");
   const scope = { kind: "gateway", env } as const;

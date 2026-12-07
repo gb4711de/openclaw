@@ -3411,7 +3411,7 @@ try {
   } else if (before) {
     if (before === "running") console.log("resume");
     else if (!service?.command) console.log(service?.loaded === false ? "unloaded" : "unknown");
-    else console.log(before === "stopped" ? "stage" : "unknown");
+    else console.log(before === "stopped" || service.runtime?.status === "stopped" ? "stage" : "unknown");
   } else if (process.platform === "linux" && service?.loaded === false && (state === "active" || state === "failed" || autoRestarting)) console.log("verify");
   else if (service?.loaded !== true) console.log(service?.loaded === false ? "unloaded" : "unknown");
   else if (process.platform !== "linux" || state === "active" || state === "failed") console.log("restart" + port);
@@ -4024,15 +4024,18 @@ install_with_bun() {
     local -a pin_args=(gateway install --runtime bun --runtime-path "$BUN_PATH" --force)
     if [[ -n "$port" ]]; then pin_args+=(--port "$port"); fi
     if [[ "$mode" == stage || "$mode" == resume ]]; then
-        if can_refresh_stopped_gateway "$OPENCLAW_BIN" &&
-            run_quiet_step "Pinning saved Gateway to Bun" "$OPENCLAW_BIN" "${pin_args[@]}" --stage-only; then
-            if [[ "$mode" == resume ]]; then
-                run_quiet_step "Resuming gateway service" "$OPENCLAW_BIN" gateway restart || return 1
-                VERIFY_INSTALL=1
+        local resume_action=start
+        if can_refresh_stopped_gateway "$OPENCLAW_BIN" "${was_running:+$BUN_PATH}"; then
+            if run_quiet_step "Pinning saved Gateway to Bun" "$OPENCLAW_BIN" "${pin_args[@]}" --stage-only; then
+                resume_action=restart
+            else
+                ui_warn "Could not refresh the saved Gateway. Check it with: $(openclaw_command_for_user "$OPENCLAW_BIN") gateway status --deep"
+                [[ "$mode" != resume ]] || return 1
             fi
-        else
-            ui_warn "Could not refresh the saved Gateway. Check it with: $(openclaw_command_for_user "$OPENCLAW_BIN") gateway status --deep"
-            [[ "$mode" != resume ]] || return 1
+        fi
+        if [[ "$mode" == resume ]]; then
+            run_quiet_step "Resuming gateway service" "$OPENCLAW_BIN" gateway "$resume_action" || return 1
+            VERIFY_INSTALL=1
         fi
     elif [[ "$mode" == restart ]]; then
         run_quiet_step "Pinning existing Gateway to Bun" "$OPENCLAW_BIN" "${pin_args[@]}"
@@ -4046,6 +4049,7 @@ install_with_bun() {
             "$OPENCLAW_BIN" onboard --install-daemon --daemon-runtime bun <"$(controlling_tty_path)"
             # Onboarding has no runtime-path option; record the exact fork now.
             "$OPENCLAW_BIN" gateway install --runtime bun --runtime-path "$BUN_PATH" --force
+            mode=verify
         else
             ui_info "Run: $OPENCLAW_BIN onboard --install-daemon --daemon-runtime bun"
             ui_info "Then: $OPENCLAW_BIN gateway install --runtime bun --runtime-path $BUN_PATH --force"
