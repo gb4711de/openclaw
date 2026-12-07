@@ -203,7 +203,10 @@ A mismatched packaged pin fails verification. Published releases that omit
 that file, including `2026.10.1`, use the verified pin from their exact release
 tag and must report the requested version through the generated launcher.
 Custom package specs still require a bundled pin. Re-running with a newer release stages its new pin and re-pins an
-existing Gateway service without resetting configuration. A stopped Linux service is re-pinned without starting it if the installed CLI supports file-only refresh.
+existing Gateway service without resetting configuration. On macOS, it updates the saved launch
+command, keeping the port and launchd settings. It resumes and checks a Gateway that was running
+before package replacement. A stopped Gateway stays stopped. Custom launchers are left in place.
+On macOS and Linux, refreshing a stopped service requires a CLI that supports file-only refresh.
 These service re-pins leave state and configuration untouched; run Doctor
 separately when you need repairs or migrations.
 If a shell profile cannot be safely updated, installation continues and prints

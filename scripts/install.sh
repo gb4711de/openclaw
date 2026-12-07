@@ -3405,7 +3405,14 @@ try {
   const port = gateway?.portSource === "service args" ? " " + gateway.port : "";
   const state = service?.runtime?.state;
   const autoRestarting = state === "activating" && service.runtime.subState === "auto-restart";
-  if (process.platform === "linux" && service?.loaded === false && (state === "active" || state === "failed" || autoRestarting)) console.log("verify");
+  const before = process.argv[1];
+  if (before === "observe") {
+    console.log(service?.runtime?.status ?? "unknown");
+  } else if (before) {
+    if (before === "running") console.log("resume");
+    else if (!service?.command) console.log(service?.loaded === false ? "unloaded" : "unknown");
+    else console.log(before === "stopped" ? "stage" : "unknown");
+  } else if (process.platform === "linux" && service?.loaded === false && (state === "active" || state === "failed" || autoRestarting)) console.log("verify");
   else if (service?.loaded !== true) console.log(service?.loaded === false ? "unloaded" : "unknown");
   else if (process.platform !== "linux" || state === "active" || state === "failed") console.log("restart" + port);
   else if (autoRestarting) console.log("verify");
@@ -3413,7 +3420,7 @@ try {
 } catch {
   console.log("unknown");
 }
-'
+' "${2:-}"
 }
 
 gateway_service_should_restart() {
@@ -3529,7 +3536,7 @@ verify_installation() {
     if [[ "${VERIFY_INSTALL}" != "1" ]]; then
         return 0
     fi
-    local verify_gateway="${1:-true}" mode
+    local verify_gateway="${1:-true}" mode="${2:-}"
 
     ui_stage "Verifying installation"
     local claw="${OPENCLAW_BIN:-}"
@@ -3546,7 +3553,10 @@ verify_installation() {
 
     if [[ "$verify_gateway" != "true" ]]; then
         ui_info "Setup not complete; skipping gateway service check"
-    elif [[ -n "$NPM_GATEWAY_RELEASE" ]] || { read -r mode _ < <(gateway_service_refresh_plan "$claw") && [[ "$mode" == restart || "$mode" == verify ]]; }; then
+    elif [[ -n "$NPM_GATEWAY_RELEASE" ]] || {
+        if [[ -z "$mode" ]]; then read -r mode _ < <(gateway_service_refresh_plan "$claw") || mode=unknown; fi
+        [[ "$mode" == restart || "$mode" == resume || "$mode" == verify ]]
+    }; then
         local -a probe=("$claw" gateway status --deep --require-rpc)
         if [[ -n "$NPM_GATEWAY_RELEASE" ]]; then probe=(verify_npm_gateway_release "$claw"); fi
         run_quiet_step "Checking gateway service" "${probe[@]}" || {
@@ -3933,7 +3943,17 @@ install_with_bun() {
     export TMPDIR
     [[ -n "$BUN_PATH" ]] || stage_bun "$target"
     ensure_bun_sqlite
-    old_claw="$(command -v openclaw || true)"
+    old_claw="$(type -P openclaw || true)"
+    # Package replacement can make a previously running job look stopped.
+    local was_running=""
+    if [[ "$OS" == macos ]]; then
+        local previous_cli="${old_claw:-$("$BUN_PATH" pm bin -g)/openclaw}"
+        [[ -x "$previous_cli" ]] || previous_cli="$(resolve_openclaw_bin || true)"
+        was_running=unknown
+        if [[ -x "$previous_cli" ]]; then
+            was_running="$(gateway_service_refresh_plan "$previous_cli" observe)" || was_running=unknown
+        fi
+    fi
     bun_package_path
     run_quiet_step "Installing OpenClaw with Bun" env PATH="$BUN_PACKAGE_PATH" \
         OPENCLAW_PACKAGE_BUN_LAUNCHER="$BUN_PATH" "$BUN_PATH" add -g --trust \
@@ -3994,7 +4014,7 @@ install_with_bun() {
         ui_info "Bun bin directory now takes precedence over ${old_claw} in this session."
     fi
     local mode port
-    read -r mode port < <(gateway_service_refresh_plan "$OPENCLAW_BIN") || mode=unknown
+    read -r mode port < <(gateway_service_refresh_plan "$OPENCLAW_BIN" "$was_running") || mode=unknown
     # Service installation persists TMPDIR; never record installer scratch.
     if [[ -n "$caller_tmpdir_set" ]]; then
         TMPDIR="$caller_tmpdir"
@@ -4003,14 +4023,22 @@ install_with_bun() {
     fi
     local -a pin_args=(gateway install --runtime bun --runtime-path "$BUN_PATH" --force)
     if [[ -n "$port" ]]; then pin_args+=(--port "$port"); fi
-    if [[ "$mode" == stage ]]; then
-        if can_refresh_stopped_gateway "$OPENCLAW_BIN"; then
-            run_quiet_step "Pinning stopped Gateway to Bun" "$OPENCLAW_BIN" "${pin_args[@]}" --stage-only || ui_warn "Could not refresh the stopped Gateway's service files. Check them with: $(openclaw_command_for_user "$OPENCLAW_BIN") gateway status --deep"
+    if [[ "$mode" == stage || "$mode" == resume ]]; then
+        if can_refresh_stopped_gateway "$OPENCLAW_BIN" &&
+            run_quiet_step "Pinning saved Gateway to Bun" "$OPENCLAW_BIN" "${pin_args[@]}" --stage-only; then
+            if [[ "$mode" == resume ]]; then
+                run_quiet_step "Resuming gateway service" "$OPENCLAW_BIN" gateway restart || return 1
+                VERIFY_INSTALL=1
+            fi
+        else
+            ui_warn "Could not refresh the saved Gateway. Check it with: $(openclaw_command_for_user "$OPENCLAW_BIN") gateway status --deep"
+            [[ "$mode" != resume ]] || return 1
         fi
     elif [[ "$mode" == restart ]]; then
         run_quiet_step "Pinning existing Gateway to Bun" "$OPENCLAW_BIN" "${pin_args[@]}"
     elif [[ "$mode" == unknown ]]; then
         ui_warn "Could not check whether the Gateway was running; leaving it unchanged"
+        [[ "$was_running" != running ]] || return 1
     elif [[ "$NO_ONBOARD" != 1 && ( "$mode" == unloaded || "$mode" == verify ) ]] && ! has_openclaw_config; then
         if [[ "$mode" == verify ]]; then
             ui_info "Run: $(openclaw_command_for_user "$OPENCLAW_BIN") onboard --skip-daemon"
@@ -4024,7 +4052,7 @@ install_with_bun() {
         fi
     fi
     ui_success "OpenClaw installed with Bun: ${output}"
-    [[ "$VERIFY_INSTALL" != 1 ]] || verify_installation "$(has_openclaw_config && echo true || echo false)"
+    [[ "$VERIFY_INSTALL" != 1 ]] || verify_installation "$([[ "$mode" == resume ]] || has_openclaw_config && echo true || echo false)" "${was_running:+$mode}"
 }
 
 # Main installation flow

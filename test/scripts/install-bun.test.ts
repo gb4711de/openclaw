@@ -45,7 +45,9 @@ set -eu
 case "$1" in
   --revision) echo '${revision}' ;;
   pm) echo "$HOME/.bun/bin" ;;
-  -e) exec "$REAL_NODE" "$@" ;;
+  -e)
+    if [[ "$2" == *'require("bun:sqlite")'* && "\${OPENCLAW_SQLITE_LIBRARY:-}" == "$FIXTURE_ROOT/bun.zip" ]]; then exit 0; fi
+    exec "$REAL_NODE" "$@" ;;
   add)
     printf 'add:%s launcher:%s\\n' "$*" "$OPENCLAW_PACKAGE_BUN_LAUNCHER" >> "$FIXTURE_ROOT/effects"
     if command -v node >/dev/null; then echo 'Node visible during Bun install' >&2; exit 77; fi
@@ -61,8 +63,9 @@ case "$1" in
     printf 'cli:%s\\n' "$*" >> "$FIXTURE_ROOT/effects"
     case "$1" in
       --version) echo "OpenClaw \${CLI_VERSION:-${version}}" ;;
-      daemon) printf '{"service":{"loaded":%s,"runtime":{"state":"%s","subState":"%s"}},"gateway":{"port":28789,"portSource":"service args"}}\\n' "\${SERVICE_LOADED:-false}" "\${SERVICE_STATE:-active}" "\${SERVICE_SUBSTATE:-running}" ;;
-      gateway) printf '%s' "\${TMPDIR-unset}" > "$FIXTURE_ROOT/service-tmpdir" ;;
+      daemon) printf '{"service":{"command":%s,"loaded":%s,"runtime":{"state":"%s","subState":"%s"}},"gateway":{"port":28789,"portSource":"service args"}}\\n' "\${SERVICE_COMMAND:-null}" "\${SERVICE_LOADED:-false}" "\${SERVICE_STATE:-active}" "\${SERVICE_SUBSTATE:-running}" ;;
+      gateway) [[ "$*" != "gateway install --stage-only --update-executor check" || "\${STAGE_SUPPORTED:-yes}" == yes ]] || exit 1
+        printf '%s' "\${TMPDIR-unset}" > "$FIXTURE_ROOT/service-tmpdir" ;;
     esac
     ;;
   *) exit 78 ;;
@@ -352,6 +355,37 @@ describe("install.sh Bun runtime", () => {
         `cli:gateway install --runtime bun --runtime-path ${updatedTarget} --force --port 28789`,
       );
       expect(readdirSync(f.tmp)).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["running", "yes"],
+    ["stopped", "yes"],
+    ["stopped", "no"],
+  ])(
+    "refreshes the Gateway observed %s before replacement with file-only support %s",
+    (status, supported) => {
+      const f = fixture();
+      executable(
+        join(f.root, "bin/openclaw"),
+        `#!/bin/sh\nprintf '%s\\n' '{"service":{"loaded":${status === "running"},"runtime":{"status":"${status}"}}}'\n`,
+      );
+      const result = f.run(["--runtime", "bun", "--no-onboard"], {
+        OSTYPE: "darwin",
+        OPENCLAW_SQLITE_LIBRARY: join(f.root, "bun.zip"),
+        SERVICE_COMMAND: '{"programArguments":["node"]}',
+        STAGE_SUPPORTED: supported,
+      });
+      expect(result.status, output(result)).toBe(0);
+      const effects = readFileSync(join(f.root, "effects"), "utf8");
+      expect(/cli:gateway install --runtime bun .* --force --stage-only/.test(effects)).toBe(
+        supported === "yes",
+      );
+      expect(effects).not.toMatch(/cli:gateway install --runtime bun [^\n]*--force\n/);
+      expect(effects.includes("cli:gateway restart")).toBe(status === "running");
+      expect(effects.includes("cli:gateway status --deep --require-rpc")).toBe(
+        status === "running",
+      );
     },
   );
 
